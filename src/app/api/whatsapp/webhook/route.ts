@@ -25,6 +25,7 @@ import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
+import { notifyChatOwner } from '@/lib/embed/notify'
 import {
   applyBroadcastRecipientStatus,
   flagBroadcastReply,
@@ -61,7 +62,8 @@ interface WhatsAppMessage {
   image?: { id: string; mime_type: string; caption?: string }
   video?: { id: string; mime_type: string; caption?: string }
   document?: { id: string; mime_type: string; filename?: string; caption?: string }
-  audio?: { id: string; mime_type: string }
+  /** `voice` is true for a voice note recorded in WhatsApp. */
+  audio?: { id: string; mime_type: string; voice?: boolean }
   sticker?: { id: string; mime_type: string }
   location?: { latitude: number; longitude: number; name?: string; address?: string }
   reaction?: { message_id: string; emoji: string }
@@ -815,6 +817,21 @@ async function processMessage(
     return
   }
 
+  // Push the message to the phone of the agent who owns this chat (admin
+  // app), like a WhatsApp notification. Placed after the replay check so a
+  // Meta retry never pushes twice. Started now and awaited at the end of
+  // this function, so a slow gateway never delays flows, automations or
+  // the AI reply; it never throws.
+  const chatOwnerNotified = notifyChatOwner({
+    accountId,
+    conversationId: conversation.id,
+    phone: contactRecord.phone_normalized || normalizePhone(contactRecord.phone ?? ''),
+    contactName: contactRecord.name ?? null,
+    type: message.type,
+    text: contentText,
+    voice: message.audio?.voice === true,
+  })
+
   const isFirstInboundMessage = await claimFirstInboundMessage(
     supabaseAdmin(),
     conversation,
@@ -1001,6 +1018,10 @@ async function processMessage(
     content_type: contentType,
     text: contentText,
   })
+
+  // Started right after the insert (see above); awaited here so `after()`
+  // keeps the function alive until the push is handed to the gateway.
+  await chatOwnerNotified
 }
 
 async function parseMessageContent(

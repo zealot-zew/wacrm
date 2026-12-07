@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   dispatchInboundToAiReply: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
   applyMessageStatus: vi.fn(),
+  notifyChatOwner: vi.fn(),
   state: {
     // Result the message upsert's .select() resolves to. A genuine insert
     // returns the row; a replayed delivery conflicts and returns [].
@@ -276,6 +277,9 @@ vi.mock('@/lib/webhooks/deliver', () => ({
 vi.mock('@/lib/whatsapp/message-status-sync', () => ({
   applyMessageStatus: h.applyMessageStatus,
 }))
+vi.mock('@/lib/embed/notify', () => ({
+  notifyChatOwner: h.notifyChatOwner,
+}))
 
 import { POST } from './route'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
@@ -426,6 +430,11 @@ describe('inbound webhook: idempotent insert (#367)', () => {
     expect(h.state.rpcCalls).toHaveLength(1)
     expect(h.dispatchInboundToFlows).toHaveBeenCalledTimes(1)
     expect(h.dispatchWebhookEvent).toHaveBeenCalledTimes(1)
+    // The chat owner's push goes out once, with the message it is about.
+    expect(h.notifyChatOwner).toHaveBeenCalledTimes(1)
+    expect(h.notifyChatOwner).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', type: 'text', text: 'hello' })
+    )
   })
 
   it('a replayed delivery is a no-op: no unread bump, no fan-out', async () => {
@@ -441,6 +450,8 @@ describe('inbound webhook: idempotent insert (#367)', () => {
     expect(h.runAutomationsForTrigger).not.toHaveBeenCalled()
     expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
     expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+    // A Meta retry must never push the same message to the agent twice.
+    expect(h.notifyChatOwner).not.toHaveBeenCalled()
   })
 })
 

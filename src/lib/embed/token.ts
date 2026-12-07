@@ -38,6 +38,17 @@ function sameBytes(given: Buffer, expected: Buffer): boolean {
   return given.length === expected.length && crypto.timingSafeEqual(given, expected)
 }
 
+/**
+ * Signs an HS256 JWT in the same format verifyEmbedToken reads, for calls
+ * from wacrm to the gateway (the gateway checks it with the same secret).
+ */
+export function signEmbedToken(claims: object, secret: string): string {
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const unsigned = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`
+  const signature = crypto.createHmac('sha256', secret).update(unsigned).digest('base64url')
+  return `${unsigned}.${signature}`
+}
+
 export function verifyEmbedToken(
   token: string | null | undefined,
   now: number = Math.floor(Date.now() / 1000),
